@@ -1,0 +1,17 @@
+create extension if not exists pgcrypto;
+create table if not exists public.campuses (id uuid primary key default gen_random_uuid(), name text not null unique, code text not null unique, location text not null, created_at timestamptz not null default now());
+create table if not exists public.colleges (id uuid primary key default gen_random_uuid(), campus_id uuid not null references public.campuses(id) on delete restrict, name text not null, code text not null, created_at timestamptz not null default now(), unique(campus_id,name), unique(campus_id,code));
+create table if not exists public.programs (id uuid primary key default gen_random_uuid(), college_id uuid not null references public.colleges(id) on delete cascade, name text not null, code text, created_at timestamptz not null default now(), unique(college_id,name));
+create table if not exists public.administrators (id uuid primary key default gen_random_uuid(), user_id uuid unique references auth.users(id) on delete set null, full_name text not null, email text not null unique, role text not null check(role in ('super_admin','campus_admin','registrar','admissions')), campus_id uuid references public.campuses(id) on delete set null, status text not null default 'invited' check(status in ('active','invited','disabled')), created_at timestamptz not null default now(), check((role='super_admin' and campus_id is null) or (role<>'super_admin' and campus_id is not null)));
+create table if not exists public.academic_years (id uuid primary key default gen_random_uuid(), label text not null unique, starts_on date not null, ends_on date not null, is_active boolean not null default false, created_at timestamptz not null default now(), check(ends_on>starts_on));
+create unique index if not exists academic_years_one_active_idx on public.academic_years(is_active) where is_active=true;
+create or replace function public.activate_academic_year(target_year uuid) returns void language plpgsql security invoker set search_path='' as $$ begin update public.academic_years set is_active=false where is_active=true; update public.academic_years set is_active=true where id=target_year; if not found then raise exception 'Academic year not found'; end if; end; $$;
+alter table public.campuses enable row level security;
+alter table public.colleges enable row level security;
+alter table public.programs enable row level security;
+alter table public.administrators enable row level security;
+alter table public.academic_years enable row level security;
+create policy "Authenticated users can read campuses" on public.campuses for select to authenticated using(true);
+create policy "Authenticated users can read colleges" on public.colleges for select to authenticated using(true);
+create policy "Authenticated users can read programs" on public.programs for select to authenticated using(true);
+create policy "Authenticated users can read academic years" on public.academic_years for select to authenticated using(true);
