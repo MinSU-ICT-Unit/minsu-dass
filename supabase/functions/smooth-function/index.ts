@@ -4,14 +4,17 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2.120.0/cors'
 const roles = ['super_admin', 'campus_admin', 'registrar', 'admissions']
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: corsHeaders })
 
-Deno.serve(async request => {
+async function provisionAdministrator(request: Request) {
   if (request.method === 'OPTIONS') return new Response(null, { headers: corsHeaders })
   if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405)
 
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
   if (!token) return json({ error: 'Sign in to continue.' }, 401)
 
-  const service = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+  const url = Deno.env.get('SUPABASE_URL')
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  if (!url || !serviceKey) return json({ error: 'Supabase service credentials are unavailable to this Edge Function.' }, 503)
+  const service = createClient(url, serviceKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   })
   const { data: { user }, error: authError } = await service.auth.getUser(token)
@@ -66,4 +69,9 @@ Deno.serve(async request => {
     ? 'The invitation was sent, but dashboard access could not be saved. Retry to link the Auth account.'
     : 'Could not save dashboard access. Please retry.' }, 500)
   return json({ administrator: saved.data, invited }, 201)
-})
+}
+
+Deno.serve(request => provisionAdministrator(request).catch(error => {
+  console.error('Administrator provisioning failed', error)
+  return json({ error: 'Administrator provisioning failed. Check the Edge Function logs in Supabase.' }, 500)
+}))

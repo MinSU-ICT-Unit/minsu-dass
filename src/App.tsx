@@ -1,4 +1,5 @@
 import { SetPassword } from './SetPassword'
+import { FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js'
 import { ProgramSubmissions, useSubmissionOverview } from './SubmissionOverview'
 import { navigateView, updateViewParams, useViewUrl } from './lib/viewUrl'
 import { useTablePage } from './components/ui/table-pagination'
@@ -137,15 +138,36 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
     setSavingAdmin(true)
     setNotice('')
     try {
-      const { data, error } = await supabase.functions.invoke('provision-administrator', {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) {
+        setNotice('Your session has expired. Sign out and sign back in before adding an administrator.')
+        return
+      }
+      const { data, error } = await supabase.functions.invoke('smooth-function', {
+        headers: { Authorization: `Bearer ${session.access_token}` },
         body: { name, email, role, campusId },
       })
       if (error) {
-        const details = error.context instanceof Response ? await error.context.json().catch(() => null) : null
-        setNotice(details?.error || 'Could not save the administrator. Check that the provisioning function is deployed and retry.')
+        if (error instanceof FunctionsHttpError || error instanceof FunctionsRelayError) {
+          const response = error.context as Response
+          const details = await response.json().catch(() => null)
+          if (response.status === 404) {
+            setNotice('Supabase could not find smooth-function. Deploy the administrator function with that exact name in the project configured by VITE_SUPABASE_URL.')
+          } else if (response.status === 401) {
+            setNotice('Supabase rejected the session (401). Sign out and sign back in, then check the function’s Invocations log if the error persists.')
+          } else {
+            setNotice(details?.error || details?.message || `Administrator provisioning failed (HTTP ${response.status}). Check the function’s Logs in Supabase.`)
+          }
+        } else {
+          setNotice('The browser could not reach smooth-function. Check the /functions/v1/smooth-function request in the browser Network tab and the function’s Invocations log in Supabase.')
+        }
         return
       }
-      const admin = data.administrator
+      const admin = data?.administrator
+      if (!admin) {
+        setNotice('smooth-function responded without an administrator record. Check that it contains the administrator provisioning code.')
+        return
+      }
       setAdmins(current => [...current, {
         id: Math.max(0, ...current.map(item => item.id)) + 1,
         name: admin.full_name,
