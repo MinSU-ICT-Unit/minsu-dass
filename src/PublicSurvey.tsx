@@ -1,3 +1,4 @@
+import { visibleSurveyInstructions } from './lib/surveyInstructions'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, LoaderCircle } from 'lucide-react'
 import { AppLogo, type Branding } from './AppSettings'
@@ -114,7 +115,7 @@ export function PublicSurvey({ surveyId, branding }: { surveyId: string; brandin
         content: <>
           <RichText html={survey.description}/>
           {survey.intro && <p className="whitespace-pre-wrap">{survey.intro}</p>}
-          {survey.instructions && <p className="whitespace-pre-wrap">{survey.instructions}</p>}
+          {visibleSurveyInstructions(survey.instructions) && <p className="whitespace-pre-wrap">{survey.instructions}</p>}
         </>,
       },
       {
@@ -182,7 +183,7 @@ export function PublicSurvey({ surveyId, branding }: { surveyId: string; brandin
     }
     survey.questions.forEach(question => {
       const displaysScale = question.options.length > 0 && question.options.every(option => scaleLabels.has(option.label.trim()))
-      const guidance = displaysScale ? instructionLines.filter(line => !scaleLine.test(line)).join('\n').trim() : survey.instructions
+      const guidance = visibleSurveyInstructions(displaysScale ? instructionLines.filter(line => !scaleLine.test(line)).join('\n').trim() : survey.instructions)
       screens.push({
         title: question.prompt,
         valid: !question.required || Boolean(answers[question.id]),

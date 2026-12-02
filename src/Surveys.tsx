@@ -1,3 +1,4 @@
+import { visibleSurveyInstructions } from './lib/surveyInstructions'
 import { Fragment, useEffect, useState } from 'react'
 import { useTablePage } from './components/ui/table-pagination'
 import { Feedback } from './components/ui/feedback'
@@ -318,7 +319,7 @@ function SurveyWorkspace({ access, page, years, currentYear, campuses, colleges 
         {expandedQuestionnaire === survey.id && <tr><td colSpan={3}>
           <section id={'questions-' + survey.id} className="rounded-md border border-slate-200 bg-slate-50 p-4">
             <h3 className="form-section-title mb-3">{survey.title}</h3>
-            {survey.instructions && <p className="mb-4 whitespace-pre-wrap">{survey.instructions}</p>}
+            {visibleSurveyInstructions(survey.instructions) && <p className="mb-4 whitespace-pre-wrap">{survey.instructions}</p>}
             <ol className="list-decimal space-y-4 pl-5">
               {survey.questions.map(question => <li key={question.id}>
                 <span className="font-semibold">{question.prompt}</span>
@@ -448,7 +449,7 @@ function SurveyWorkspace({ access, page, years, currentYear, campuses, colleges 
         )}
         </>}
         {step === 3 && <>
-          <p className="whitespace-pre-wrap">{taking.instructions}</p>
+          {visibleSurveyInstructions(taking.instructions) && <p className="whitespace-pre-wrap">{taking.instructions}</p>}
           {taking.questions.map((q, index) => <fieldset key={q.id} className="rounded-lg border border-slate-200 p-4">
             <legend className="form-section-title">{index + 1}. {q.prompt}{q.required && <span className="text-red-700" aria-hidden="true"> *</span>}</legend>
             <div className="flex flex-wrap gap-3">{q.options.map(o => <label key={o.id} className="flex items-center gap-2 rounded border px-3 py-2">
