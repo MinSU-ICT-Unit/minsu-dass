@@ -1,3 +1,4 @@
+import { SetPassword } from './SetPassword'
 import { ProgramSubmissions, useSubmissionOverview } from './SubmissionOverview'
 import { navigateView, updateViewParams, useViewUrl } from './lib/viewUrl'
 import { useTablePage } from './components/ui/table-pagination'
@@ -14,6 +15,13 @@ import { Building2, GraduationCap, BookOpen, Users, CalendarDays, Plus, Search, 
 
 type Campus = { id: number; name: string; code: string; location: string; colleges: number; students: number }
 type College = { id: number; campus: string; name: string; code: string; programs: string[] }
+const adminRoles = {
+  super_admin: 'Super administrator',
+  campus_admin: 'Campus administrator',
+  registrar: 'Registrar',
+  admissions: 'Admissions officer',
+} as const
+
 type Admin = { id: number; name: string; email: string; role: string; campus: string; status: string }
 const semesters = { S1: 'First Semester', S2: 'Second Semester', MY: 'Midyear' } as const
 type Semester = keyof typeof semesters
@@ -50,6 +58,7 @@ function App() {
   const url = useViewUrl()
   const publicLink = /^\/survey\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(url.pathname)
   const settings = useBranding()
+  if (/^\/set-password\/?$/.test(url.pathname)) return <SetPassword/>
   if (publicLink) return <PublicSurvey key={publicLink[1]} surveyId={publicLink[1]} branding={settings.branding}/>
   return <DashboardAuth branding={settings.branding}>{access => <Dashboard key={access.userId} access={access} settings={settings}/>}</DashboardAuth>
 }
@@ -78,13 +87,14 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
   }
   const [campuses, setCampuses] = useState<Campus[]>(() => access.campuses.map((campus, index) => ({ ...campus, id: index + 1, colleges: 0, students: 0 })))
   const [colleges, setColleges] = useState<College[]>(() => access.colleges.map((college, index) => ({ ...college, id: index + 1, campus: access.campuses.find(c => c.id === college.campus_id)?.name ?? '', programs: college.programs.map(p => p.name) })))
-  const [admins, setAdmins] = useState<Admin[]>(() => access.administrators.map((admin, index) => ({ id: index + 1, name: admin.full_name, email: admin.email, role: ({ super_admin: 'Super administrator', campus_admin: 'Campus administrator', registrar: 'Registrar', admissions: 'Admissions officer' } as Record<string, string>)[admin.role] ?? admin.role, campus: access.campuses.find(c => c.id === admin.campus_id)?.name ?? 'All campuses', status: admin.status })))
+  const [admins, setAdmins] = useState<Admin[]>(() => access.administrators.map((admin, index) => ({ id: index + 1, name: admin.full_name, email: admin.email, role: adminRoles[admin.role as keyof typeof adminRoles] ?? admin.role, campus: access.campuses.find(c => c.id === admin.campus_id)?.name ?? 'All campuses', status: admin.status })))
   const [years, setYears] = useState<Year[]>(() => access.terms.map((term, index) => ({ id: index + 1, label: term.academic_year.replace('–', '-'), semester: term.semester, starts: term.starts_on ?? "", ends: term.ends_on ?? "", active: term.is_active })))
   const query = url.searchParams.get('q') ?? ''
   const setQuery = (value: string) => updateViewParams({ q: value || null, "campuses.page": null, "admins.page": null, "colleges.page": null, "programs.page": null, "years.page": null }, true)
   const [editId, setEditId] = useState<number | null>(null)
   const [modal, setModal] = useState('')
   const [notice, setNotice] = useState('')
+  const [savingAdmin, setSavingAdmin] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [form, setForm] = useState<Record<string, string>>({})
   const activeYear = years.find((year) => year.active)
@@ -96,7 +106,7 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
         return
       }
     }
-    if(kind==='Campus')setCampuses(campuses.filter(x=>x.id!==id)); if(kind==='College')setColleges(colleges.filter(x=>x.id!==id)); if(kind==='Admin')setAdmins(admins.filter(x=>x.id!==id)); if(kind==='Academic term'&&years.find(x=>x.id===id)?.active){setNotice('Set another term active before deleting this one');return} if(kind==='Academic term')setYears(years.filter(x=>x.id!==id)) }
+    if(kind==='Campus')setCampuses(campuses.filter(x=>x.id!==id)); if(kind==='College')setColleges(colleges.filter(x=>x.id!==id)); if(kind==='Academic term'&&years.find(x=>x.id===id)?.active){setNotice('Set another term active before deleting this one');return} if(kind==='Academic term')setYears(years.filter(x=>x.id!==id)) }
   const actions = (kind: string, item: { id: number } & Record<string, unknown>, disableDelete = false) => globalAdmin ? <div className="flex gap-2">
     <button className="outline-button" onClick={() => edit(kind, item)}><Pencil size={13}/> Edit</button>
     <button className="outline-button disabled:opacity-40" disabled={disableDelete} onClick={() => remove(kind, item.id)}><Trash2 size={13}/> Delete</button>
@@ -114,7 +124,47 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
     }))
   }, [colleges])
   const selectedCampusIds = new Set((form.campusIds ?? '').split(',').filter(Boolean))
+  const saveAdministrator = async () => {
+    if (!supabase || !globalAdmin || savingAdmin) return
+    const name = form.name?.trim()
+    const email = form.email?.trim()
+    const role = Object.keys(adminRoles).find(key => adminRoles[key as keyof typeof adminRoles] === (form.role || adminRoles.campus_admin))
+    const campusId = access.campuses.find(campus => campus.name === form.campus)?.id
+    if (!name || !email || !role || (role !== 'super_admin' && !campusId)) {
+      setNotice('Enter the administrator name and email, then select a campus for any campus-level role.')
+      return
+    }
+    setSavingAdmin(true)
+    setNotice('')
+    try {
+      const { data, error } = await supabase.functions.invoke('provision-administrator', {
+        body: { name, email, role, campusId },
+      })
+      if (error) {
+        const details = error.context instanceof Response ? await error.context.json().catch(() => null) : null
+        setNotice(details?.error || 'Could not save the administrator. Check that the provisioning function is deployed and retry.')
+        return
+      }
+      const admin = data.administrator
+      setAdmins(current => [...current, {
+        id: Math.max(0, ...current.map(item => item.id)) + 1,
+        name: admin.full_name,
+        email: admin.email,
+        role: adminRoles[admin.role as keyof typeof adminRoles],
+        campus: access.campuses.find(campus => campus.id === admin.campus_id)?.name ?? 'All campuses',
+        status: admin.status,
+      }])
+      setModal('')
+      setForm({})
+      setNotice(data.invited ? 'Administrator saved and invitation emailed.' : 'Administrator saved and linked to the existing Auth account.')
+    } catch {
+      setNotice('Could not save the administrator. Please retry.')
+    } finally {
+      setSavingAdmin(false)
+    }
+  }
   const save = () => {
+    if (modal === 'Admin') { void saveAdministrator(); return }
     if (modal === 'Program') {
       const name = form.name?.trim()
       const collegeId = Number(form.collegeId || colleges[0]?.id)
@@ -168,7 +218,7 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
       })
       setColleges([...colleges.filter(college => !memberIds.has(college.id)), ...assignments])
     }
-    if (modal === 'Admin' && form.name?.trim() && form.email?.trim()) {const item={id,name:form.name.trim(),email:form.email.trim(),role:form.role||'Campus administrator',campus:form.campus||campuses[0]?.name||'',status:form.status||'Invited'};setAdmins(editId?admins.map(x=>x.id===id?item:x):[...admins,item])}
+
     if (modal === 'Academic term') {
       const label = form.label.trim().replace(/–/g, '-')
       const [startYear, endYear] = label.split('-').map(Number)
@@ -267,7 +317,7 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
         </div> : submissions.summary && <div className="panel empty-state">No campus responses to display for this term.</div>}
       </section></>}
       {page === 'Campuses' && <DataTable query={query} setQuery={setQuery} key="campuses" table="campuses" rows={campuses} columns={[['Campus', c => c.name], ['Location', c => c.location], ['Code', c => c.code], ['Colleges', c => colleges.filter(x => x.campus === c.name).length], ['Students', c => c.students]]} filters={['Location']} actions={c => actions('Campus', c)} />}
-      {page === 'Admins' && <DataTable query={query} setQuery={setQuery} key="admins" table="admins" rows={admins} columns={[['Administrator', a => a.name], ['Email', a => a.email], ['Role', a => a.role], ['Campus access', a => a.campus], ['Status', a => a.status]]} filters={['Role', 'Campus access', 'Status']} actions={a => actions('Admin', a)} />}
+      {page === 'Admins' && <DataTable query={query} setQuery={setQuery} key="admins" table="admins" rows={admins} columns={[['Administrator', a => a.name], ['Email', a => a.email], ['Role', a => a.role], ['Campus access', a => a.campus], ['Status', a => a.status]]} filters={['Role', 'Campus access', 'Status']} />}
       {page === 'Colleges' && <DataTable query={query} setQuery={setQuery} key="colleges" table="colleges" rows={collegeGroups}
         columns={[['College', group => group.name], ['Code', group => group.code], ['Campus', group => group.campusNames.join(', '), undefined, group => group.campusNames], ['Programs', group => group.programCount]]}
         filters={['Campus']} actions={group => globalAdmin ? <div className="flex gap-2">
@@ -304,7 +354,7 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
       <Surveys access={access} page={page} years={years.map(term => term.label)} currentYear={activeYear?.label} campuses={campuses.map(c => c.name)} colleges={colleges} />
       <footer><span>{branding.app_name}</span><span>Academic term: <b>{(activeYear && termCode(activeYear.label, activeYear.semester)) || 'Not set'}</b></span></footer></div>
     </main>
-    {modal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setModal('') }}><form className="modal-card" onSubmit={(e) => { e.preventDefault(); save() }}><div className="modal-heading"><div><h2>{editId ? "Edit" : "Add"} {modal.toLowerCase()}</h2><p>{editId ? 'Update the record details.' : 'Complete the required fields.'}</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal('')}><X size={18}/></button></div>{modal === 'Program' && <>
+    {modal && <div className="modal-backdrop" onMouseDown={(e) => { if (!savingAdmin && e.target === e.currentTarget) setModal('') }}><form className="modal-card" onSubmit={(e) => { e.preventDefault(); save() }}><div className="modal-heading"><div><h2>{editId ? "Edit" : "Add"} {modal.toLowerCase()}</h2><p>{editId ? 'Update the record details.' : 'Complete the required fields.'}</p></div><button type="button" className="icon-button" aria-label="Close" disabled={savingAdmin} onClick={() => setModal('')}><X size={18}/></button></div>{modal === 'Program' && <>
       <Field label="Program name" value={form.name || ''} set={name => setForm({ ...form, name })} placeholder="Program name" />
       <label className="form-field"><span>College</span><FormSelect required value={form.collegeId || colleges[0]?.id || ''} onValueChange={value => setForm({ ...form, collegeId: value })}>{colleges.map(c => <option key={c.id} value={c.id}>{c.name} ({c.campus})</option>)}</FormSelect></label>
     </>}{modal === 'Campus' && <><Field label="Campus name" value={form.name || ''} set={(v) => setForm({ ...form, name: v })} placeholder="e.g. Gumaca Campus"/><Field label="Campus code" value={form.code || ''} set={(v) => setForm({ ...form, code: v })} placeholder="e.g. GUM"/><Field label="Location" value={form.location || ''} set={(v) => setForm({ ...form, location: v })} placeholder="City or municipality"/></>}{modal === 'College' && <><Field label="College name" value={form.name || ''} set={(v) => setForm({ ...form, name: v })} placeholder="College of ..."/><Field label="College code" value={form.code || ''} set={(v) => setForm({ ...form, code: v })} placeholder="e.g. CICS"/><fieldset className="mt-4 rounded-md border border-slate-200 p-3">
@@ -322,10 +372,10 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
           })
         }}/>{campus.name}
       </label>)}</div> : <p className="text-sm text-slate-600">Add a campus before assigning one to this college.</p>}
-    </fieldset></>}{modal === 'Admin' && <><Field label="Full name" value={form.name || ''} set={(v) => setForm({ ...form, name: v })} placeholder="Administrator name"/><Field label="Email address" value={form.email || ''} set={(v) => setForm({ ...form, email: v })} placeholder="name@university.edu" type="email"/><label className="form-field"><span>Role</span><FormSelect className="w-full" value={form.role || 'Campus administrator'} onValueChange={value => setForm({ ...form, role: value })}><option>Campus administrator</option><option>Registrar</option><option>Admissions officer</option><option>Super administrator</option></FormSelect></label><label className="form-field"><span>Campus access</span><FormSelect className="w-full" value={form.campus || campuses[0]?.name || "All campuses"} onValueChange={value => setForm({ ...form, campus: value })}><option>All campuses</option>{campuses.map((c) => <option key={c.id}>{c.name}</option>)}</FormSelect></label></>}{modal === 'Academic term' && <><Field label="Academic year" value={form.label || ''} set={(v) => setForm({ ...form, label: v })} placeholder="e.g. 2026-2027"/>
+    </fieldset></>}{modal === 'Admin' && <><Field label="Full name" value={form.name || ''} set={(v) => setForm({ ...form, name: v })} placeholder="Administrator name"/><Field label="Email address" value={form.email || ''} set={(v) => setForm({ ...form, email: v })} placeholder="name@university.edu" type="email"/><label className="form-field"><span>Role</span><FormSelect className="w-full" value={form.role || 'Campus administrator'} onValueChange={value => setForm({ ...form, role: value })}><option>Campus administrator</option><option>Registrar</option><option>Admissions officer</option><option>Super administrator</option></FormSelect></label><p className="text-sm text-slate-600">Existing accounts are linked by email. New accounts receive an invitation.</p>{form.role !== adminRoles.super_admin && <label className="form-field"><span>Campus access</span><FormSelect required className="w-full" value={form.campus || ""} onValueChange={value => setForm({ ...form, campus: value })}><option value="" disabled>Select a campus</option>{access.campuses.map(c => <option key={c.id}>{c.name}</option>)}</FormSelect></label>}</>}{modal === 'Academic term' && <><Field label="Academic year" value={form.label || ''} set={(v) => setForm({ ...form, label: v })} placeholder="e.g. 2026-2027"/>
       <label className="form-field"><span>Semester</span><FormSelect value={form.semester || 'S1'} onValueChange={value => setForm({ ...form, semester: value })}>{Object.entries(semesters).map(([code, name]) => <option key={code} value={code}>{name}</option>)}</FormSelect></label>
       {/^\d{4}[-–]\d{4}$/.test(form.label?.trim() || '') && <p className="mt-2">Term code: <strong>{termCode(form.label.trim().replace('–', '-'), (form.semester || 'S1') as Semester)}</strong></p>}
-      <Field label="Starts (optional)" value={form.starts || ''} set={(v) => setForm({ ...form, starts: v })} type="date" placeholder=""/><Field label="Ends (optional)" value={form.ends || ''} set={(v) => setForm({ ...form, ends: v })} type="date" placeholder=""/></>}<div className="modal-actions"><button type="button" className="outline-button" onClick={() => setModal('')}>Cancel</button><button className="primary-button" type="submit">Save {modal.toLowerCase()}</button></div></form></div>}
+      <Field label="Starts (optional)" value={form.starts || ''} set={(v) => setForm({ ...form, starts: v })} type="date" placeholder=""/><Field label="Ends (optional)" value={form.ends || ''} set={(v) => setForm({ ...form, ends: v })} type="date" placeholder=""/></>}<div className="modal-actions"><button type="button" className="outline-button" disabled={savingAdmin} onClick={() => setModal('')}>Cancel</button><button className="primary-button" type="submit" disabled={savingAdmin}>{savingAdmin ? "Saving..." : modal === "Admin" ? "Add administrator" : `Save ${modal.toLowerCase()}`}</button></div></form></div>}
     <Feedback message={notice} kind={/saved|updated|deleted|is now/.test(notice) ? "success" : "warning"} floating onClose={() => setNotice("")}/>
   </div>
 }
@@ -337,7 +387,7 @@ function DataTable<T extends { id: string | number }>({ rows, columns, filters, 
   rows: T[]
   columns: Column<T>[]
   filters: string[]
-  actions: (row: T) => ReactNode
+  actions?: (row: T) => ReactNode
   query: string
   setQuery: (value: string) => void
 }) {
@@ -384,9 +434,9 @@ function DataTable<T extends { id: string | number }>({ rows, columns, filters, 
           <button className="inline-flex items-center gap-1 font-semibold" onClick={() => updateViewParams({ [sortKey]: slug(label), [table + ".page"]: null, [directionKey]: sort.column === index && !sort.descending ? 'desc' : null })}>
             {label} {sort.column === index ? <span aria-hidden="true">{sort.descending ? '↓' : '↑'}</span> : <ArrowUpDown size={12} aria-hidden="true"/>}
           </button>
-        </th>)}<th scope="col">Actions</th></tr></thead>
-        <tbody>{pagination.rows.map(row => <tr key={row.id}>{columns.map(([label, getValue]) => <td key={label}>{getValue(row)}</td>)}<td>{actions(row)}</td></tr>)}
-        {!matches.length && <tr><td colSpan={columns.length + 1}>No matching records.</td></tr>}</tbody>
+        </th>)}{actions && <th scope="col">Actions</th>}</tr></thead>
+        <tbody>{pagination.rows.map(row => <tr key={row.id}>{columns.map(([label, getValue]) => <td key={label}>{getValue(row)}</td>)}{actions && <td>{actions(row)}</td>}</tr>)}
+        {!matches.length && <tr><td colSpan={columns.length + Number(Boolean(actions))}>No matching records.</td></tr>}</tbody>
       </table>
     </div>
     {pagination.controls}
