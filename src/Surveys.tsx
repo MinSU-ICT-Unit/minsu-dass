@@ -402,7 +402,9 @@ function SurveyWorkspace({ access, page, years, currentYear, campuses, colleges 
         }
         const response = id()
         const submitted = new Date().toISOString()
-        const context = { ...group, response, submitted, survey: taking.title }
+        const assessment = assessments.find(item => item.id === taking.assessmentId)
+        const term = access.terms.find(item => item.id === assessment?.academic_term_id)
+        const context = { ...group, term: term?.code, response, submitted, survey: taking.title }
         const rows = taking.questions.map(q => {
           const selected = q.options.find(o => o.id === answers[q.id])
           return { ...context, question: q.prompt, answer: selected?.label ?? '', score: selected ? Number(selected.score) : '' as const }

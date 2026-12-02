@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { supabase } from './lib/supabase'
+import { supabase, supabaseConfigError } from './lib/supabase'
 import { Feedback } from './components/ui/feedback'
 import { AppLogo, type Branding } from './AppSettings'
 
@@ -10,7 +10,7 @@ export type DashboardAccess = {
   role: string
   campusId: string | null
   campuses: { id: string; name: string; code: string; location: string }[]
-  colleges: { name: string; code: string; campus_id: string; programs: { name: string }[] }[]
+  colleges: { name: string; code: string; campus_id: string; programs: { name: string; code: string | null }[] }[]
   administrators: { full_name: string; email: string; role: string; campus_id: string | null; status: string }[]
   terms: { id: string; code: string; academic_year: string; semester: 'S1' | 'S2' | 'MY'; starts_on: string | null; ends_on: string | null; is_active: boolean }[]
 }
@@ -21,6 +21,12 @@ export function DashboardAuth({ children, branding }: { children: (access: Dashb
   const [loadError, setLoadError] = useState('')
   const [signInError, setSignInError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!userId || access?.userId !== userId) {
+      document.title = `Sign in | ${branding.app_name}`
+    }
+  }, [userId, access, branding.app_name])
 
   useEffect(() => {
     if (!supabase) return
@@ -40,7 +46,7 @@ export function DashboardAuth({ children, branding }: { children: (access: Dashb
       if (membership.data?.status !== 'active') { setLoadError('This account does not have active dashboard access.'); return }
       const [campuses, colleges, admins, terms] = await Promise.all([
         client.from('campuses').select('id,name,code,location').order('name'),
-        client.from('colleges').select('name,code,campus_id,programs(name)').order('name'),
+        client.from('colleges').select('name,code,campus_id,programs(name,code)').order('name'),
         client.from('administrators').select('full_name,email,role,campus_id,status').order('full_name'),
         client.from('academic_term_catalog').select('id,code,academic_year,semester,starts_on,ends_on,is_active'),
       ])
@@ -56,7 +62,11 @@ export function DashboardAuth({ children, branding }: { children: (access: Dashb
     return () => { current = false }
   }, [userId])
 
-  if (!supabase) return <main className="p-6">Configure Supabase to sign in to the dashboard.</main>
+  if (!supabase) return <main className="p-6">
+    <h1 className="form-title">Dashboard sign-in is unavailable</h1>
+    <p>{supabaseConfigError}</p>
+    <p>For Vercel, set the variable in the affected deployment environment and redeploy. For local development, update your <code>.env</code> file and restart Vite.</p>
+  </main>
   if (userId === undefined) return <main className="p-6" role="status">Checking session…</main>
   if (userId && access?.userId === userId) return children(access)
   if (userId) return <main className="p-6"><p role="status">{loadError || 'Loading dashboard access…'}</p>

@@ -1,3 +1,4 @@
+import { ProgramSubmissions, useSubmissionOverview } from './SubmissionOverview'
 import { navigateView, updateViewParams, useViewUrl } from './lib/viewUrl'
 import { useTablePage } from './components/ui/table-pagination'
 import { Feedback } from './components/ui/feedback'
@@ -9,7 +10,7 @@ import { FormSelect, DatePicker } from './components/ui/form-controls'
 import { Surveys } from './Surveys'
 import type { ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
-import { Building2, GraduationCap, BookOpen, Users, CalendarDays, Plus, Search, MapPin, X, LayoutDashboard, ArrowUpDown, ClipboardList, Settings, ChartNoAxesColumn, Pencil, Trash2 } from 'lucide-react'
+import { Building2, GraduationCap, BookOpen, Users, CalendarDays, Plus, Search, MapPin, X, LayoutDashboard, ArrowUpDown, ClipboardList, Settings, ChartNoAxesColumn, Pencil, Trash2, Menu, LogOut, ArrowRight } from 'lucide-react'
 
 type Campus = { id: number; name: string; code: string; location: string; colleges: number; students: number }
 type College = { id: number; campus: string; name: string; code: string; programs: string[] }
@@ -19,7 +20,24 @@ type Semester = keyof typeof semesters
 const termCode = (year: string, semester: Semester) => `AY${year}-${semester}`
 type Year = { id: number; label: string; semester: Semester; starts: string; ends: string; active: boolean }
 
-const sections = [{ title: 'Administration', links: [{ label: 'Overview', icon: LayoutDashboard }, { label: 'Admins', icon: Users }, { label: 'Campuses', icon: Building2 }, { label: 'Colleges', icon: GraduationCap }, { label: 'Programs', icon: BookOpen }, { label: 'Academic terms', icon: CalendarDays }, { label: 'Assessments', icon: ClipboardList }, { label: 'Reports', icon: ChartNoAxesColumn }, { label: 'Settings', icon: Settings }] }]
+const sections = [
+  { title: 'Dashboard', links: [{ label: 'Overview', icon: LayoutDashboard }] },
+  { title: 'University management', links: [{ label: 'Admins', icon: Users }, { label: 'Campuses', icon: Building2 }, { label: 'Colleges', icon: GraduationCap }, { label: 'Programs', icon: BookOpen }, { label: 'Academic terms', icon: CalendarDays }] },
+  { title: 'Survey management', links: [{ label: 'Assessments', icon: ClipboardList }, { label: 'Reports', icon: ChartNoAxesColumn }] },
+  { title: 'Configuration', links: [{ label: 'Settings', icon: Settings }] },
+]
+
+const heading: Record<string, [string, string]> = {
+  Overview: ['University overview', 'Review campus coverage, administrator accounts, and the current academic term.'],
+  Admins: ['Administrators', 'Manage administrator accounts, roles, and campus access.'],
+  Campuses: ['Campuses', 'View campus locations and manage the campus directory.'],
+  Colleges: ['Colleges', 'Organize colleges by campus and review their academic programs.'],
+  Programs: ['Programs', 'Find and manage the academic programs offered by each college.'],
+  'Academic terms': ['Academic terms', 'Manage semester dates and choose the active term for the university.'],
+  Assessments: ['Assessments', 'Organize assessments and manage their questionnaires.'],
+  Reports: ['Survey reports', 'Filter and export submitted survey responses.'],
+  Settings: ['Settings', 'Update the app name, subtitle, and logo.'],
+}
 
 const pagePaths: Record<string, string> = {
   Overview: '/', Admins: '/admins', Campuses: '/campuses',
@@ -32,9 +50,6 @@ function App() {
   const url = useViewUrl()
   const publicLink = /^\/survey\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(url.pathname)
   const settings = useBranding()
-  useEffect(() => {
-    if (!publicLink) document.title = settings.branding.app_name
-  }, [url.pathname, settings.branding.app_name])
   if (publicLink) return <PublicSurvey key={publicLink[1]} surveyId={publicLink[1]} branding={settings.branding}/>
   return <DashboardAuth branding={settings.branding}>{access => <Dashboard key={access.userId} access={access} settings={settings}/>}</DashboardAuth>
 }
@@ -48,6 +63,14 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
     ? ([...url.searchParams.keys()].some(key => key.startsWith('programs.')) ? 'Programs' : 'Colleges')
     : undefined
   const page = legacyPage ?? Object.keys(pagePaths).find(label => pagePaths[label] === path) ?? 'Overview'
+  const [selectedTermId, setSelectedTermId] = useState('')
+  const selectedTerm = access.terms.find(term => term.id === selectedTermId)
+    ?? access.terms.find(term => term.is_active)
+  const submissions = useSubmissionOverview(page === 'Overview' ? selectedTerm?.id : undefined)
+  const respondingPrograms = submissions.summary?.programs ?? []
+  const respondingCampuses = new Set(respondingPrograms.map(row => row.campus))
+  const respondingColleges = new Set(respondingPrograms.map(row => JSON.stringify([row.campus, row.college])))
+  const directoryCampuses = access.campuses.filter(campus => respondingCampuses.has(campus.name))
   const setPage = (label: string) => {
     setModal('')
     setMobileOpen(false)
@@ -91,7 +114,6 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
     }))
   }, [colleges])
   const selectedCampusIds = new Set((form.campusIds ?? '').split(',').filter(Boolean))
-  const countPrograms = useMemo(() => colleges.reduce((count, college) => count + college.programs.length, 0), [colleges])
   const save = () => {
     if (modal === 'Program') {
       const name = form.name?.trim()
@@ -171,7 +193,10 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
   }
   const activateYear = (id: number) => { setYears(years.map((year) => ({ ...year, active: year.id === id }))); const chosen = years.find((year) => year.id === id); setNotice(`${chosen ? termCode(chosen.label, chosen.semester) : ""} is now the active academic term`); window.setTimeout(() => setNotice(''), 3200) }
   const surveyPage = page === 'Assessments' || page === 'Reports' || page === 'Settings'
-  const heading: Record<string, [string, string]> = { Settings: ['Settings', 'Manage the branding shown across the app.'], Assessments: ['Assessment Management', 'Manage assessments and their questionnaires.'], Reports: ['Survey reports', 'Filter and export submitted answers.'], Overview: ['University overview', 'Manage your institution from one place.'], Admins: ['Administrators', 'Manage access and roles across your campuses.'], Campuses: ['Campuses', 'Manage university campuses and their details.'], Colleges: ['Colleges', 'Manage colleges by campus.'], Programs: ['Programs', 'Manage the programs offered by each college.'], 'Academic terms': ['Academic terms', 'Set the academic calendar used across the university.'] }
+  const [pageTitle, pageDescription] = heading[page]
+  useEffect(() => {
+    document.title = `${pageTitle} | ${branding.app_name}`
+  }, [pageTitle, branding.app_name])
   return <div className="app-shell">
     {mobileOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
     <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
@@ -185,12 +210,62 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
         </a>
         <button className="icon-button sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={18}/></button>
       </div>
-      <div className="sidebar-nav">{sections.map((group) => <section className="nav-group" key={group.title}><p className="nav-heading">{group.title}</p>{group.links.filter(link => link.label !== "Settings" || globalAdmin).map(({ label, icon: Icon }) => <button key={label} className={`nav-link ${page === label ? 'nav-active' : ''}`} onClick={() => { setPage(label) }}><Icon size={17}/><span>{label}</span></button>)}</section>)}</div>
-      <div className="sidebar-bottom"><div className="usage-card academic-current"><div className="usage-top"><span>Active academic term</span>{activeYear && <span className="status status-paid"><i/> Active</span>}</div><strong>{(activeYear && termCode(activeYear.label, activeYear.semester)) || 'Not configured'}</strong><p>University-wide calendar</p><button onClick={() => setPage('Academic terms')}>Manage academic terms</button></div><button className="profile" aria-label="Sign out" onClick={() => { void supabase!.auth.signOut() }}><span className="profile-avatar">{access.name.split(/\s+/).slice(0, 2).map(word => word[0]).join("")}</span><span className="profile-copy"><b>{access.name}</b><small>{access.campusId ? access.campuses[0]?.name : "All campuses"}</small></span></button></div>
+      <nav className="sidebar-nav" aria-label="Dashboard navigation">
+        {sections.filter(group => globalAdmin || group.title !== 'Configuration').map(group => <section className="nav-group" key={group.title}>
+          <p className="nav-heading">{group.title}</p>
+          {group.links.map(({ label, icon: Icon }) => <button key={label} className={`nav-link ${page === label ? 'nav-active' : ''}`} aria-current={page === label ? 'page' : undefined} onClick={() => setPage(label)}>
+            <Icon size={17} aria-hidden="true"/><span>{heading[label][0]}</span>
+          </button>)}
+        </section>)}
+      </nav>
+      <div className="sidebar-bottom"><div className="usage-card academic-current"><div className="usage-top"><span>Active academic term</span>{activeYear && <span className="status status-paid"><i/> Active</span>}</div><strong>{(activeYear && termCode(activeYear.label, activeYear.semester)) || 'Not configured'}</strong><p>University-wide calendar</p><button onClick={() => setPage('Academic terms')}>Manage academic terms</button></div><button className="profile" aria-label="Sign out" onClick={() => { void supabase!.auth.signOut() }}><span className="profile-avatar">{access.name.split(/\s+/).slice(0, 2).map(word => word[0]).join("")}</span><span className="profile-copy"><b>{access.name}</b><small>{access.campusId ? access.campuses[0]?.name : "All campuses"}</small></span><LogOut size={17} aria-hidden="true"/></button></div>
     </aside>
-    <main className="main-area"><header className="topbar"><div className="topbar-left"><button aria-label="Open navigation" className="icon-button menu-toggle" onClick={() => setMobileOpen(true)}><span>☰</span></button><div className="breadcrumbs"><span>{branding.app_name}</span><span className="crumb-slash">/</span><b>{page}</b></div></div><div className="topbar-actions"><label className="search-box"><Search size={16}/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search records..."/></label><span className="top-avatar">{access.name.split(/\s+/).slice(0, 2).map(word => word[0]).join("")}</span></div></header>
-      <div className="page-content"><div className="page-heading"><div><div className="eyebrow"><span className="live-dot"/> UNIVERSITY ADMINISTRATION</div><h1>{heading[page]?.[0]}</h1><p>{heading[page]?.[1]}</p></div>{globalAdmin && !surveyPage && page !== 'Overview' && page !== 'Academic terms' && <button className="primary-button" disabled={page === 'Programs' && !colleges.length} onClick={() => { setEditId(null); setForm({}); setModal(page === 'Admins' ? 'Admin' : page === 'Campuses' ? 'Campus' : page === 'Programs' ? 'Program' : 'College') }}><Plus size={16}/> Add {page === 'Admins' ? 'administrator' : page === 'Campuses' ? 'campus' : page === 'Programs' ? 'program' : 'college'}</button>}</div>
-      {page === 'Overview' && <><section className="stats-grid"><article className="stat-card"><div className="stat-label">Campuses <span className="stat-icon purple-icon"><Building2 size={16}/></span></div><div className="stat-value">{campuses.length}</div><div className="stat-foot">University locations</div></article><article className="stat-card"><div className="stat-label">Colleges <span className="stat-icon blue-icon"><GraduationCap size={16}/></span></div><div className="stat-value">{collegeGroups.length}</div><div className="stat-foot">Across all campuses</div></article><article className="stat-card"><div className="stat-label">Academic programs <span className="stat-icon orange-icon"><GraduationCap size={16}/></span></div><div className="stat-value">{countPrograms}</div><div className="stat-foot">Undergraduate programs</div></article><article className="stat-card"><div className="stat-label">Administrators <span className="stat-icon green-icon"><Users size={16}/></span></div><div className="stat-value">{admins.length}</div><div className="stat-foot">{admins.filter((a) => a.status === 'Active').length} active accounts</div></article></section><section className="panel overview-year"><div className="overview-year-icon"><CalendarDays size={20}/></div><div><div className="eyebrow">CURRENT ACADEMIC TERM</div><h2>{(activeYear && termCode(activeYear.label, activeYear.semester)) || 'No active academic term'}</h2><p>{activeYear ? `${[activeYear.starts, activeYear.ends].filter(Boolean).join(" — ") || "Dates not set"} · Applied university-wide` : 'Set an active term to begin'}</p></div><button className="outline-button" onClick={() => setPage('Academic terms')}>Manage terms</button></section><div className="section-title"><div><h2>Campus directory</h2><p>Quick view of your university locations</p></div><button className="text-button" onClick={() => setPage('Campuses')}>View all campuses</button></div><div className="campus-grid">{campuses.slice(0, 3).map((campus) => <article className="panel campus-card" key={campus.id}><span className="campus-mark"><Building2 size={19}/></span><h3>{campus.name}</h3><p><MapPin size={13}/>{campus.location}</p><div className="campus-meta"><span>{colleges.filter((college) => college.campus === campus.name).length || campus.colleges} colleges</span><span>{campus.students.toLocaleString()} students</span></div></article>)}</div></>}
+    <main className="main-area">
+      <header className="topbar">
+        <div className="topbar-left">
+          <button aria-label="Open navigation" aria-expanded={mobileOpen} className="icon-button menu-toggle" onClick={() => setMobileOpen(true)}><Menu size={20}/></button>
+          <div className="breadcrumbs"><span>{branding.app_name}</span><span className="crumb-slash" aria-hidden="true">/</span><b>{pageTitle}</b></div>
+        </div>
+        {page === 'Overview' ? <label className="dashboard-term-select">
+          <span>Academic term</span>
+          <select value={selectedTerm?.id ?? ''} onChange={event => setSelectedTermId(event.target.value)}>
+            {!selectedTerm && <option value="" disabled>Select a term</option>}
+            {access.terms.map(term => <option key={term.id} value={term.id}>{term.code}{term.is_active ? ' (current)' : ''}</option>)}
+          </select>
+        </label> : <span className="dashboard-scope">{access.campusId ? access.campuses[0]?.name : 'All campuses'}</span>}
+      </header>
+      <div className="page-content"><div className="page-heading"><div><h1>{pageTitle}</h1><p>{pageDescription}</p></div>{globalAdmin && !surveyPage && page !== 'Overview' && page !== 'Academic terms' && <button className="primary-button" disabled={page === 'Programs' && !colleges.length} onClick={() => { setEditId(null); setForm({}); setModal(page === 'Admins' ? 'Admin' : page === 'Campuses' ? 'Campus' : page === 'Programs' ? 'Program' : 'College') }}><Plus size={16}/> Add {page === 'Admins' ? 'administrator' : page === 'Campuses' ? 'campus' : page === 'Programs' ? 'program' : 'college'}</button>}</div>
+      {page === 'Overview' && <><section className="stats-grid">
+        {[
+          { label: 'Responses submitted', count: submissions.summary?.total, icon: ClipboardList },
+          { label: 'Campuses with responses', count: respondingCampuses.size, icon: Building2 },
+          { label: 'Colleges with responses', count: respondingColleges.size, icon: GraduationCap },
+          { label: 'Programs with responses', count: respondingPrograms.length, icon: BookOpen },
+        ].map(({ label, count, icon: Icon }) => <article className="stat-card" key={label}>
+          <div className="stat-label">{label}<span className="stat-icon green-icon"><Icon size={16} aria-hidden="true"/></span></div>
+          <div className="stat-value">{submissions.summary ? count?.toLocaleString() : '\u2014'}</div>
+        </article>)}
+      </section>
+      {selectedTerm ? <ProgramSubmissions key={selectedTerm.id} {...submissions} access={access}/> : <p className="panel">Select an academic term to view dashboard data.</p>}
+      <section className="campus-directory" aria-labelledby="campus-directory-title">
+        <div className="campus-directory-heading">
+          <h2 id="campus-directory-title">Campus directory</h2>
+          <button className="outline-button" onClick={() => setPage('Campuses')}>View campus directory <ArrowRight size={16} aria-hidden="true"/></button>
+        </div>
+        {directoryCampuses.length ? <div className="campus-grid">
+          {directoryCampuses.slice(0, 3).map(campus => {
+            const collegeCount = new Set(respondingPrograms.filter(row => row.campus === campus.name).map(row => row.college)).size
+            return <article className="panel campus-card" key={campus.id}>
+              <span className="campus-mark"><Building2 size={22} aria-hidden="true"/></span>
+              <h3>{campus.name}</h3>
+              <p className="campus-location"><MapPin size={16} aria-hidden="true"/><span>{campus.location}</span></p>
+              <div className="campus-meta">
+                <span><strong>{collegeCount}</strong> {collegeCount === 1 ? 'college' : 'colleges'}</span>
+              </div>
+            </article>
+          })}
+        </div> : submissions.summary && <div className="panel empty-state">No campus responses to display for this term.</div>}
+      </section></>}
       {page === 'Campuses' && <DataTable query={query} setQuery={setQuery} key="campuses" table="campuses" rows={campuses} columns={[['Campus', c => c.name], ['Location', c => c.location], ['Code', c => c.code], ['Colleges', c => colleges.filter(x => x.campus === c.name).length], ['Students', c => c.students]]} filters={['Location']} actions={c => actions('Campus', c)} />}
       {page === 'Admins' && <DataTable query={query} setQuery={setQuery} key="admins" table="admins" rows={admins} columns={[['Administrator', a => a.name], ['Email', a => a.email], ['Role', a => a.role], ['Campus access', a => a.campus], ['Status', a => a.status]]} filters={['Role', 'Campus access', 'Status']} actions={a => actions('Admin', a)} />}
       {page === 'Colleges' && <DataTable query={query} setQuery={setQuery} key="colleges" table="colleges" rows={collegeGroups}
@@ -229,7 +304,7 @@ function Dashboard({ access, settings }: { access: DashboardAccess; settings: Re
       <Surveys access={access} page={page} years={years.map(term => term.label)} currentYear={activeYear?.label} campuses={campuses.map(c => c.name)} colleges={colleges} />
       <footer><span>{branding.app_name}</span><span>Academic term: <b>{(activeYear && termCode(activeYear.label, activeYear.semester)) || 'Not set'}</b></span></footer></div>
     </main>
-    {modal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setModal('') }}><form className="modal-card" onSubmit={(e) => { e.preventDefault(); save() }}><div className="modal-heading"><div><h2>{editId ? "Edit" : "Add"} {modal.toLowerCase()}</h2><p>Enter the details below to add it to the university directory.</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal('')}><X size={18}/></button></div>{modal === 'Program' && <>
+    {modal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setModal('') }}><form className="modal-card" onSubmit={(e) => { e.preventDefault(); save() }}><div className="modal-heading"><div><h2>{editId ? "Edit" : "Add"} {modal.toLowerCase()}</h2><p>{editId ? 'Update the record details.' : 'Complete the required fields.'}</p></div><button type="button" className="icon-button" aria-label="Close" onClick={() => setModal('')}><X size={18}/></button></div>{modal === 'Program' && <>
       <Field label="Program name" value={form.name || ''} set={name => setForm({ ...form, name })} placeholder="Program name" />
       <label className="form-field"><span>College</span><FormSelect required value={form.collegeId || colleges[0]?.id || ''} onValueChange={value => setForm({ ...form, collegeId: value })}>{colleges.map(c => <option key={c.id} value={c.id}>{c.name} ({c.campus})</option>)}</FormSelect></label>
     </>}{modal === 'Campus' && <><Field label="Campus name" value={form.name || ''} set={(v) => setForm({ ...form, name: v })} placeholder="e.g. Gumaca Campus"/><Field label="Campus code" value={form.code || ''} set={(v) => setForm({ ...form, code: v })} placeholder="e.g. GUM"/><Field label="Location" value={form.location || ''} set={(v) => setForm({ ...form, location: v })} placeholder="City or municipality"/></>}{modal === 'College' && <><Field label="College name" value={form.name || ''} set={(v) => setForm({ ...form, name: v })} placeholder="College of ..."/><Field label="College code" value={form.code || ''} set={(v) => setForm({ ...form, code: v })} placeholder="e.g. CICS"/><fieldset className="mt-4 rounded-md border border-slate-200 p-3">
